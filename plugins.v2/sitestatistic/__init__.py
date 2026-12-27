@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.11.0"
+    plugin_version = "1.12.0"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -174,7 +174,7 @@ class SiteStatistic(_PluginBase):
                                 'props': {'cols': 12, 'md': 4},
                                 'content': [{
                                     'component': 'VSwitch',
-                                    'props': {'model': 'writeback', 'label': '写回当日做种合计'}
+                                    'props': {'model': 'writeback', 'label': '写回当日做种合计及无索引器的杜比账号统计'}
                                 }]
                             }
                         ]
@@ -243,7 +243,7 @@ class SiteStatistic(_PluginBase):
         后续刷新只要产生新的统计内容，就应继续发送今日增量或累计数据。
         """
         # 插件重载窗口期事件可能携带空 event 或未启用通知，此时直接返回避免误报
-        if self._enabled and event and event.event_data and event.event_data.get("site_id") not in (None, "*"):
+        if self._enabled and event and event.event_data and event.event_data.get("site_id") is not None:
             from .profile_summary import schedule
             schedule(logger, event.event_data["site_id"], plugin=self)
         if not self._notify_type or not event:

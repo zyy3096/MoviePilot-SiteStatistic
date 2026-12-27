@@ -69,4 +69,4 @@ def raw_report():
     size = sum(max(0, int(r.seeding_size or 0)) for r in selected)
     detail = "，".join(f"{r.name} {int(r.seeding or 0)} 个、{(r.seeding_size or 0)/1024**4:.3f} TiB"
                       for r in selected if r.domain in {"pterclub.net", "hhanclub.net"})
-    return f"MP 数据库（按蜂巢本地取数规则，未上报） {len(selected)} 站，{count} 个，{size/1024**4:.2f} TiB。{detail}"
+    return f"MP 数据库（原版蜂巢口径，仅供对照） {len(selected)} 站，{count} 个，{size/1024**4:.2f} TiB。{detail}"

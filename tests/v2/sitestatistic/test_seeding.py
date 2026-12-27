@@ -219,3 +219,23 @@ def test_database_pair_only(scenario):
         if scenario == "ok":
             src.update(seeding=555, seeding_size=1024000)
         assert all(getattr(actual, k) == v for k, v in src.items())
+
+
+def test_uhd_account_and_total():
+    from app.plugins.sitestatistic.uhddolby import read
+    home = ('<table><tr><td class="bottom"><a href="userdetails.php?id=42"><b>demo</b></a>'
+            '分享率： 2.0 上传量： 4.4 TB 下载量： 2.2 TB 做种积分: 1,234.0</td></tr>'
+            '<tr><td>等级</td><td><img title="会员"></td></tr></table>')
+    result = read(lambda path: '<b>123条记录 Total: 4.25 TB</b>' if 'seeding' in path else home)
+    assert result['user_level'] == '会员' and result['username'] == 'demo'
+    assert result['upload'] == int(4.4 * 2**40) and result['bonus'] == 1234
+    assert result['seeding'] == 123 and result['seeding_size'] == 4.25 * 2**40
+
+
+def test_uhd_reject_login_and_incomplete_data():
+    import pytest
+    from app.plugins.sitestatistic.uhddolby import account, totals
+    for fn, text in [(account, '<input type="password">'), (account, '上传量： 2 TB'),
+                     (totals, 'Total: 2 TB'), (totals, '1条记录 Total: 0 TB')]:
+        with pytest.raises(ValueError):
+            fn(text)

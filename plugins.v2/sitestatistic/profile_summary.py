@@ -22,6 +22,7 @@ LISTS = {
     "hdclone.top": ("pt.hdclone.top", "HDClone"), "ubits.club": ("ubits.club", "UBits"),
     "crabpt.vip": ("crabpt.vip", "蟹黄堡"), "carpt.net": ("carpt.net", "CARPT"),
 }
+SITES["uhddolby.com"] = ({"uhddolby.com", "www.uhddolby.com"}, "高清杜比")
 SITES.update({k: ({k, host}, label) for k, (host, label) in LISTS.items()})
 _hosts = {host for group, _ in SITES.values() for host in group}
 _guards = {name: Lock() for name in SITES}
@@ -162,6 +163,10 @@ def collect(log, name, plugin=None):
         from app.db.site_oper import SiteOper
         from app.helper.sites import SitesHelper
         from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
+        if name == "uhddolby.com":
+            from .uhddolby import refresh
+            _status[name] = refresh(plugin)
+            return
         row = next((r for r in SiteOper().get_userdata_latest() if r.domain in hosts), None)
         if not row or (row.seeding_size and row.domain in CAT) or not row.username:
             _status[name] = ""
@@ -249,8 +254,14 @@ def schedule(log, site_id=None, plugin=None):
     """每站单独调度，避免一个站点超时阻塞另一个站点。"""
     from app.helper.sites import SitesHelper
     targets = list(SITES)
-    if site_id is not None:
+    if site_id == "*":
+        targets = ["uhddolby.com"]
+    elif site_id is not None:
         matches = [site for site in SitesHelper().get_indexers() if str(site.get("id")) == str(site_id)]
+        if not matches:
+            from app.db.site_oper import SiteOper
+            matches = [{"url": s.url} for s in SiteOper().list_active() if str(s.id) == str(site_id)
+                       and s.domain in SITES["uhddolby.com"][0]]
         if not matches:
             return
         hostname = urlsplit(matches[0].get("url") or "").hostname

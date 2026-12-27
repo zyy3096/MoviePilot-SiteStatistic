@@ -209,7 +209,7 @@ class FengchaoSignin(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/madrays/MoviePilot-Plugins/main/icons/fengchao.png"
     # 插件版本
-    plugin_version = "3.1.11"
+    plugin_version = "3.1.12"
     # 插件作者
     plugin_author = "madrays"
     # 作者主页
@@ -989,8 +989,7 @@ class FengchaoSignin(_PluginBase):
         raw = self._get_site_statistics() or {}
         managed = {}
         try:
-            from app.helper.sites import SitesHelper
-            managed = {str(item.get("name")): item for item in SitesHelper().get_indexers() if item.get("name")}
+            managed = self._statistics_sites()
         except Exception:
             managed = {}
         normalized = []
@@ -2512,6 +2511,17 @@ class FengchaoSignin(_PluginBase):
             if self._notify:
                 self._send_notification("【❌ 蜂巢 PT 人生同步失败】", f"同步失败：{exc}")
             return None
+    @staticmethod
+    def _statistics_sites():
+        from app.db.site_oper import SiteOper
+        from app.helper.sites import SitesHelper
+        sites = {str(s["name"]): s for s in SitesHelper().get_indexers() if s.get("name")}
+        for s in SiteOper().list_active():
+            if (s.domain in {"uhddolby.com", "www.uhddolby.com"}
+                    and s.url.rstrip("/") == "https://www.uhddolby.com"):
+                sites.setdefault(s.name, {"name": s.name, "url": s.url, "id": s.id, "local_domain": s.domain})
+        return sites
+
     def _get_site_statistics(self):
         """使用同一仓库 SiteStatistic 的页面数据，保留各站原始日期。"""
         from app.core.plugin import PluginManager
@@ -2519,7 +2529,7 @@ class FengchaoSignin(_PluginBase):
         snapshot = PluginManager().run_plugin_method("SiteStatistic", "_SiteStatistic__get_data")
         if not snapshot or not snapshot[1] or len(snapshot[1]) > 200:
             raise _MoviePilotStatsNotReady("站点数据统计未就绪或超出同步上限")
-        managed = {s.get("name") for s in SitesHelper().get_indexers() if s.get("name")}
+        managed = self._statistics_sites()
         fields = ("name", "userid", "username", "user_level", "upload", "download",
                   "bonus", "seeding", "seeding_size", "join_at", "updated_day")
         sites = []
@@ -2529,6 +2539,8 @@ class FengchaoSignin(_PluginBase):
             name = data.get("name")
             if name not in managed or name in seen or data.get("error"):
                 raise _MoviePilotStatsNotReady("站点统计与托管站点不匹配或含错误记录")
+            if managed[name].get("local_domain") and managed[name]["local_domain"] != data.get("domain"):
+                raise _MoviePilotStatsNotReady("杜比域名不匹配")
             seen.add(name)
             sites.append({key: data.get(key) for key in fields})
         return {"sites": sites}
