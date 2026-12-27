@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.10.3"
+    plugin_version = "1.11.0"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -50,6 +50,7 @@ class SiteStatistic(_PluginBase):
 
     # 配置属性
     _restore_summary = None
+    _writeback = False
     _enabled: bool = False
     _onlyonce: bool = False
     _dashboard_type: str = "today"
@@ -73,9 +74,10 @@ class SiteStatistic(_PluginBase):
             self._dashboard_type = config.get("dashboard_type") or "today"
             self._notify_type = config.get("notify_type") or ""
 
+        self._writeback = bool(self._enabled and (config or {}).get("writeback") is True)
         if self._enabled:
             from .profile_summary import schedule
-            schedule(logger)
+            schedule(logger, plugin=self)
             try:
                 from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
                 from .seeding import install
@@ -166,6 +168,14 @@ class SiteStatistic(_PluginBase):
                                         }
                                     }
                                 ]
+                            },
+                            {
+                                'component': 'VCol',
+                                'props': {'cols': 12, 'md': 4},
+                                'content': [{
+                                    'component': 'VSwitch',
+                                    'props': {'model': 'writeback', 'label': '写回当日做种合计'}
+                                }]
                             }
                         ]
                     },
@@ -220,6 +230,7 @@ class SiteStatistic(_PluginBase):
             }
         ], {
             "enabled": False,
+            "writeback": False,
             "onlyonce": False,
             "dashboard_type": 'today'
         }
@@ -234,7 +245,7 @@ class SiteStatistic(_PluginBase):
         # 插件重载窗口期事件可能携带空 event 或未启用通知，此时直接返回避免误报
         if self._enabled and event and event.event_data and event.event_data.get("site_id") not in (None, "*"):
             from .profile_summary import schedule
-            schedule(logger, event.event_data["site_id"])
+            schedule(logger, event.event_data["site_id"], plugin=self)
         if not self._notify_type or not event:
             return
         if event.event_data.get('site_id') != "*":
@@ -1009,6 +1020,12 @@ class SiteStatistic(_PluginBase):
         from .profile_summary import status
         if self._enabled and status():
             notice.append({"component": "div", "text": status()})
+        if self._writeback:
+            try:
+                from .writeback import raw_report
+                notice.append({"component": "div", "text": raw_report()})
+            except Exception as exc:
+                logger.warning(f"数据库合计读取失败 ({type(exc).__name__})")
         if not stattistic_data:
             return notice + [
                 {
@@ -1119,6 +1136,7 @@ class SiteStatistic(_PluginBase):
 
     def stop_service(self):
         """停用或重新加载时还原解析器。"""
+        self._writeback = False
         from .profile_summary import cancel
         cancel()
         if self._restore_summary:

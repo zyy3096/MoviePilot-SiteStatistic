@@ -173,3 +173,49 @@ def test_hdarea_pages():
 def test_azusa_count():
     assert read_list("<br/><b>425</b> 条记录 | 总大小：572.56 GB 查看列表", "azusa.wiki") == (
         425, 57256 * 1024**3 // 100)
+
+
+@pytest.mark.parametrize("scenario", ["ok", "moved", "duplicate", "stale", "error", "rollback", "user", "race"])
+def test_database_pair_only(scenario):
+    from datetime import date
+    from sqlalchemy import Column, Integer, String, Float, create_engine
+    from sqlalchemy.orm import declarative_base, Session
+    from app.plugins.sitestatistic.writeback import update_pair
+    Base = declarative_base()
+
+    class Snapshot(Base):
+        __tablename__ = "snapshot"
+        id = Column(Integer, primary_key=True)
+        domain, name, userid, username, updated_day, updated_time, err_msg = [Column(String) for _ in range(7)]
+        upload, download, seeding, seeding_size = [Column(Float) for _ in range(4)]
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    src = dict(id=1, domain="pterclub.net", name="account", userid="44", username="test",
+               updated_day=str(date.today()), updated_time="13:30:30", err_msg="", upload=12345, download=55,
+               seeding=1, seeding_size=20)
+    if scenario == "error":
+        src["err_msg"] = "expired"
+    if scenario == "stale":
+        src["updated_day"] = "2000-01-01"
+    with Session(engine) as db:
+        db.add(Snapshot(**src))
+        if scenario == "duplicate":
+            db.add(Snapshot(**dict(src, id=2)))
+        db.commit()
+        row = NS(**src)
+        if scenario == "moved":
+            row.updated_time = "12:22:01"
+        if scenario == "user":
+            row.userid = "45"
+        if scenario == "race":
+            row.seeding_size = 123
+        assert update_pair(db, Snapshot, row, 555, 1024000) == (scenario in ("ok", "rollback"))
+        if scenario == "rollback":
+            db.rollback()
+        else:
+            db.commit()
+        actual = db.get(Snapshot, 1)
+        if scenario == "ok":
+            src.update(seeding=555, seeding_size=1024000)
+        assert all(getattr(actual, k) == v for k, v in src.items())

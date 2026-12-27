@@ -1,4 +1,4 @@
-"""按 MP 当前账户读取猫站与憨憨个人页，结果仅用于同一快照的展示。"""
+"""按 MP 当前账户读取猫站与憨憨个人页，补读结果与当前快照绑定。"""
 import re
 import json
 import time
@@ -152,7 +152,7 @@ def hdarea_total(fetch):
     return None, None, "超出分页范围"
 
 
-def collect(log, name):
+def collect(log, name, plugin=None):
     """复用 MP 的站点请求器，仅请求已配置站点的同源个人页。"""
     hosts, label = SITES[name]
     _guard = _guards[name]
@@ -229,6 +229,12 @@ def collect(log, name):
                 return
             _cache[row.domain] = (key(row), count, size)
             _status[name] = f"站点补读成功（{datetime.now():%H:%M:%S}），{count} 个，{size / 1024**4:.3f} TB"
+            if plugin and plugin._writeback:
+                try:
+                    from .writeback import persist
+                    _status[name] += "，" + persist(plugin, row, count, size)
+                except Exception as exc:
+                    _status[name] += "，写回异常 " + type(exc).__name__
         finally:
             reader.close()
     except Exception as exc:
@@ -239,7 +245,7 @@ def collect(log, name):
         _guard.release()
 
 
-def schedule(log, site_id=None):
+def schedule(log, site_id=None, plugin=None):
     """每站单独调度，避免一个站点超时阻塞另一个站点。"""
     from app.helper.sites import SitesHelper
     targets = list(SITES)
@@ -252,7 +258,7 @@ def schedule(log, site_id=None):
     for i, name in enumerate(targets):
         if name in _timers:
             _timers[name].cancel()
-        timer = Timer(5 + i * 4, collect, args=(log, name))
+        timer = Timer(5 + i * 4, collect, args=(log, name, plugin))
         timer.daemon = True
         _timers[name] = timer
         timer.start()
