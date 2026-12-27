@@ -1,5 +1,7 @@
 """按 MP 当前账户读取猫站与憨憨个人页，结果仅用于同一快照的展示。"""
 import re
+import json
+import time
 from decimal import Decimal
 from datetime import datetime
 from threading import Lock, Timer
@@ -77,6 +79,22 @@ def status():
     return "；".join(SITES[k][1] + "统计：" + _status[k] for k in SITES if _status.get(k))
 
 
+def hhan_total(body, uid, username):
+    """独立统计响应中的 total_count 是全量；分页响应的同名字段仅表示当页。"""
+    try:
+        obj = json.loads(body)
+    except (TypeError, ValueError):
+        return None, None, "保种汇总响应不可用"
+    if (not isinstance(obj, dict) or obj.get("ret") != 0 or str(obj.get("uid")) != str(uid)
+            or obj.get("username") != username or "data" in obj):
+        return None, None, "未确认汇总账户或返回了分页数据"
+    count = str(obj.get("total_count", ""))
+    size = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGTPE])I?B", str(obj.get("total_size", "")).strip(), re.I)
+    if not count.isdigit() or not int(count) or not size or not Decimal(size[1]):
+        return None, None, "缺少有效的保种数量或体积"
+    return int(count), int(Decimal(size[1])*1024**" KMGTPE".index(size[2].upper())), ""
+
+
 def collect(log, name):
     """复用 MP 的站点请求器，仅请求已配置站点的同源个人页。"""
     hosts, label = SITES[name]
@@ -120,14 +138,24 @@ def collect(log, name):
             if not re.fullmatch("[0-9]+", uid):
                 _status[name] = "缺少本人用户编号"
                 return
-            action = "&action=2" if row.domain in HH else ""
-            html = reader._get_page_content(url=f"https://{url.netloc}/userdetails.php?id={uid}{action}")
-            count, size, error = profile_values(html, row.username, row.domain in HH)
+            path = (f"getusertorrentlistajax.php?type=size&userid={uid}" if row.domain in HH
+                    else f"userdetails.php?id={uid}")
+            for attempt in range(3):
+                if attempt:
+                    _status[name] = f"响应为空，正在重试 {attempt}/2"
+                    time.sleep(4 * attempt)
+                html = reader._get_page_content(url=f"https://{url.netloc}/{path}")
+                if html:
+                    break
+            if row.domain in HH:
+                count, size, error = hhan_total(html, uid, row.username)
+            else:
+                count, size, error = profile_values(html, row.username)
             if error:
                 _status[name] = error
                 return
             _cache[row.domain] = (key(row), count, size)
-            _status[name] = f"个人页补读成功（{datetime.now():%H:%M:%S}），{count} 个，{size / 1024**4:.3f} TB"
+            _status[name] = f"站点补读成功（{datetime.now():%H:%M:%S}），{count} 个，{size / 1024**4:.3f} TB"
         finally:
             reader.close()
     except Exception as exc:

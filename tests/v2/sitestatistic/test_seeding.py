@@ -143,3 +143,14 @@ def test_hhan_total_over_partial_page(monkeypatch):
     assert view.seeding == 498 and view.seeding_size == size and row.seeding == 250
     assert view.upload == 123 and view.download == 456
     assert ps.profile_values(html.replace("498", ""), "test", True)[0] is None
+
+
+def test_hhan_account_totals():
+    import json
+    from app.plugins.sitestatistic.profile_summary import hhan_total
+    body = dict(ret=0, uid=12, username="test", total_count=498, total_size="23.027 TB",
+                total_official_size="20.154 TB", total_official_count=349)
+    assert hhan_total(json.dumps(body), "12", "test") == (498, 23027*1024**4//1000, "")
+    for bad in [dict(uid=13), dict(username="other"), dict(data=[], total_count=50), dict(total_size="")]:
+        assert hhan_total(json.dumps(dict(body, **bad)), "12", "test")[0] is None
+    assert hhan_total("<html>login</html>", "12", "test")[0] is None
