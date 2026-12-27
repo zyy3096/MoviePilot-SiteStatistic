@@ -1,5 +1,6 @@
-"""按 MP 当前账户读取猫站个人页，结果仅用于同一快照的展示。"""
+"""按 MP 当前账户读取猫站与憨憨个人页，结果仅用于同一快照的展示。"""
 import re
+from decimal import Decimal
 from datetime import datetime
 from threading import Lock, Timer
 from urllib.parse import urlsplit
@@ -8,17 +9,19 @@ from lxml import etree
 
 from .seeding import CAT, read_summary
 
-_guard = Lock()
-_cache = None
-_status = ""
-_timer = None
+HH = {"hhanclub.net", "www.hhanclub.net"}
+SITES = {"pterclub.net": (CAT, "猫站"), "hhanclub.net": (HH, "憨憨")}
+_guards = {name: Lock() for name in SITES}
+_cache = {}
+_status = {}
+_timers = {}
 
 
 def key(row):
     return (row.domain, row.username, row.userid, row.updated_day, row.updated_time)
 
 
-def profile_values(html, username):
+def profile_values(html, username, hhan=False):
     """要求详情页标题属于当前账户，不解析登录页或他人资料。"""
     root = etree.HTML(html) if html else None
     if root is None:
@@ -26,6 +29,16 @@ def profile_values(html, username):
     title = root.xpath('string(//title)')
     if not username or not re.search(r'(?<!\w)' + re.escape(username) + r'(?!\w)', title, re.I):
         return None, None, "未确认个人页账户，请检查 MP 登录状态"
+    if hhan:
+        counts = root.xpath('//*[@id="torrent_total_count"]')
+        sizes = root.xpath('//*[@id="torrent_total_size"]')
+        if len(counts) != 1 or len(sizes) != 1:
+            return None, None, "未返回保种合计"
+        n = "".join(counts[0].itertext()).strip().replace(",", "")
+        m = re.fullmatch(r"([\d]+(?:\.\d+)?)\s*([KMGTPE])I?B", "".join(sizes[0].itertext()).strip(), re.I)
+        if not n.isdigit() or not m or not int(n) or not Decimal(m[1]):
+            return None, None, "保种合计为空或需动态加载"
+        return int(n), int(Decimal(m[1]) * 1024 ** " KMGTPE".index(m[2].upper())), ""
     count, size = read_summary(html)
     if not size:
         return None, None, "个人页未返回做种大小"
@@ -36,10 +49,11 @@ def profile_values(html, username):
 
 def supplement(row):
     """不改动 ORM 对象，只为同一条新鲜快照补充两个字段。"""
-    if getattr(row, "domain", "") not in CAT or row.seeding_size:
+    domain = getattr(row, "domain", "")
+    if domain not in HH and (domain not in CAT or row.seeding_size):
         return row
-    saved = _cache
-    if not saved or saved[0] != key(row) or row.seeding not in (None, 0, saved[1]):
+    saved = _cache.get(domain)
+    if not saved or saved[0] != key(row) or (domain in CAT and row.seeding not in (None, 0, saved[1])):
         return row
     return SupplementedRow(row, saved[1], saved[2])
 
@@ -60,34 +74,35 @@ class SupplementedRow:
 
 
 def status():
-    return _status
+    return "；".join(SITES[k][1] + "统计：" + _status[k] for k in SITES if _status.get(k))
 
 
-def collect(log):
-    """复用 MP 的站点请求器，仅请求已配置猫站的同源个人页。"""
-    global _cache, _status
+def collect(log, name):
+    """复用 MP 的站点请求器，仅请求已配置站点的同源个人页。"""
+    hosts, label = SITES[name]
+    _guard = _guards[name]
     if not _guard.acquire(False):
         return
     try:
         from app.db.site_oper import SiteOper
         from app.helper.sites import SitesHelper
         from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
-        row = next((r for r in SiteOper().get_userdata_latest() if r.domain in CAT), None)
-        if not row or row.seeding_size or not row.username:
-            _status = ""
+        row = next((r for r in SiteOper().get_userdata_latest() if r.domain in hosts), None)
+        if not row or (row.seeding_size and row.domain in CAT) or not row.username:
+            _status[name] = ""
             return
         if row.updated_day != datetime.now().strftime("%Y-%m-%d"):
-            _status = "等待今天的站点快照"
+            _status[name] = "等待今天的站点快照"
             return
         site = SitesHelper().get_indexer(row.domain)
         if not site or not site.get("is_active", True) or not site.get("cookie"):
-            _status = "未找到启用的猫站登录配置"
+            _status[name] = "未找到启用的站点登录配置"
             return
         url = urlsplit(site.get("url") or "")
-        if url.scheme != "https" or url.netloc not in CAT:
-            _status = "站点地址不匹配"
+        if url.scheme != "https" or url.netloc not in hosts:
+            _status[name] = "站点地址不匹配"
             return
-        _status = "正在读取个人页"
+        _status[name] = "正在读取个人页"
         reader = NexusPhpSiteUserInfo(site_name=site.get("name"), url=site["url"],
                                      site_cookie=site["cookie"], apikey=None, token=None,
                                      ua=site.get("ua"), proxy=site.get("proxy"))
@@ -103,39 +118,42 @@ def collect(log):
                             uid = match[1]
                             break
             if not re.fullmatch("[0-9]+", uid):
-                _status = "缺少本人用户编号"
+                _status[name] = "缺少本人用户编号"
                 return
-            html = reader._get_page_content(url=f"https://{url.netloc}/userdetails.php?id={uid}")
-            count, size, error = profile_values(html, row.username)
+            action = "&action=2" if row.domain in HH else ""
+            html = reader._get_page_content(url=f"https://{url.netloc}/userdetails.php?id={uid}{action}")
+            count, size, error = profile_values(html, row.username, row.domain in HH)
             if error:
-                _status = error
+                _status[name] = error
                 return
-            _cache = (key(row), count, size)
-            _status = f"个人页补读成功（{datetime.now():%H:%M:%S}），{count} 个，{size / 1024**4:.3f} TB"
+            _cache[row.domain] = (key(row), count, size)
+            _status[name] = f"个人页补读成功（{datetime.now():%H:%M:%S}），{count} 个，{size / 1024**4:.3f} TB"
         finally:
             reader.close()
     except Exception as exc:
-        _status = "补读异常 " + type(exc).__name__
+        _status[name] = "补读异常 " + type(exc).__name__
     finally:
-        if _status:
-            log.info("猫站统计：" + _status)
+        if _status.get(name):
+            log.info(label + "统计：" + _status[name])
         _guard.release()
 
 
 def schedule(log, site_id=None):
-    """合并插件重载与单站刷新事件。"""
-    global _timer
-    if site_id is not None:
-        from app.helper.sites import SitesHelper
-        site = SitesHelper().get_indexer("pterclub.net")
-        if not site or str(site.get("id")) != str(site_id):
-            return
-    cancel()
-    _timer = Timer(4, collect, args=(log,))
-    _timer.daemon = True
-    _timer.start()
+    """每站单独调度，避免一个站点超时阻塞另一个站点。"""
+    from app.helper.sites import SitesHelper
+    for name in SITES:
+        if site_id is not None:
+            site = SitesHelper().get_indexer(name)
+            if not site or str(site.get("id")) != str(site_id):
+                continue
+        if name in _timers:
+            _timers[name].cancel()
+        timer = Timer(5, collect, args=(log, name))
+        timer.daemon = True
+        _timers[name] = timer
+        timer.start()
 
 
 def cancel():
-    if _timer:
-        _timer.cancel()
+    for timer in list(_timers.values()):
+        timer.cancel()

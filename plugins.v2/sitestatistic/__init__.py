@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.9.10"
+    plugin_version = "1.10.0"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -1008,7 +1008,7 @@ class SiteStatistic(_PluginBase):
         notice = [{"component": "div", "text": "未计入汇总：" + missing}] if missing else []
         from .profile_summary import status
         if self._enabled and status():
-            notice.append({"component": "div", "text": "猫站统计：" + status()})
+            notice.append({"component": "div", "text": status()})
         if not stattistic_data:
             return notice + [
                 {

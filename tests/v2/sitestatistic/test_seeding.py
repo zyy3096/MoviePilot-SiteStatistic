@@ -113,7 +113,7 @@ def test_cat_profile_identity_and_snapshot(monkeypatch):
     assert count == 111 and size == 2176 * 1024**3 and not error
     row = NS(domain="pterclub.net", username="example", userid="10", updated_day="2026-12-28",
              updated_time="00:01:02", seeding=0, seeding_size=0, upload=3456, download=222)
-    monkeypatch.setattr(ps, "_cache", (ps.key(row), count, size))
+    monkeypatch.setattr(ps, "_cache", {row.domain: (ps.key(row), count, size)})
     current = ps.supplement(row)
     assert current.seeding == 111 and current.seeding_size == size
     assert current.upload == 3456 and current.download == 222 and row.seeding_size == 0
@@ -128,3 +128,18 @@ def test_supplement_preserves_increment_chart_contract():
     view = SupplementedRow(row, 33, 41000)
     assert view.to_dict() == dict(original, seeding=33, seeding_size=41000)
     assert view.name == row.name and view.upload == 1000 and original["seeding_size"] == 0
+
+
+def test_hhan_total_over_partial_page(monkeypatch):
+    from app.plugins.sitestatistic import profile_summary as ps
+    html = '<title>用户详情 - test - club</title><span id="torrent_total_count">498</span>' \
+           '<span id="torrent_total_size">23.027 TB</span><span>保官种体积：20 TB</span>'
+    count, size, err = ps.profile_values(html, "test", True)
+    assert count == 498 and size == 23027 * 1024**4 // 1000 and not err
+    row = NS(domain="hhanclub.net", username="test", userid="9", updated_day="2026-12-28",
+             updated_time="00:01:02", seeding=250, seeding_size=100, upload=123, download=456)
+    monkeypatch.setattr(ps, "_cache", {row.domain: (ps.key(row), count, size)})
+    view = ps.supplement(row)
+    assert view.seeding == 498 and view.seeding_size == size and row.seeding == 250
+    assert view.upload == 123 and view.download == 456
+    assert ps.profile_values(html.replace("498", ""), "test", True)[0] is None
