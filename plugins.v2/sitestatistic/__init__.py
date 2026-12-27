@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.9.7"
+    plugin_version = "1.9.8"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -49,6 +49,7 @@ class SiteStatistic(_PluginBase):
     auth_level = 2
 
     # 配置属性
+    _restore_summary = None
     _enabled: bool = False
     _onlyonce: bool = False
     _dashboard_type: str = "today"
@@ -71,6 +72,14 @@ class SiteStatistic(_PluginBase):
             self._onlyonce = config.get("onlyonce")
             self._dashboard_type = config.get("dashboard_type") or "today"
             self._notify_type = config.get("notify_type") or ""
+
+        if self._enabled:
+            try:
+                from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
+                from .seeding import install
+                self._restore_summary = install(NexusPhpSiteUserInfo, logger)
+            except (ImportError, AttributeError):
+                logger.warning("当前 MP 解析器不兼容，已跳过做种补读")
 
         if self._onlyonce:
             config["onlyonce"] = False
@@ -984,8 +993,15 @@ class SiteStatistic(_PluginBase):
 
         # 获取数据
         today, stattistic_data, yesterday_sites_data = self.__get_data()
+        from .seeding import missing_report
+        try:
+            missing = missing_report(SiteOper().list_active(), stattistic_data, SitesHelper().get_indexer)
+        except Exception as exc:
+            logger.warning(f"索引器诊断不可用 ({type(exc).__name__})")
+            missing = ""
+        notice = [{"component": "div", "text": "未计入汇总：" + missing}] if missing else []
         if not stattistic_data:
-            return [
+            return notice + [
                 {
                     'component': 'div',
                     'text': '暂无数据',
@@ -1046,7 +1062,7 @@ class SiteStatistic(_PluginBase):
                 {'text': data.ratio, 'class': ''},
                 {'text': format_bonus(data.bonus or 0), 'class': ''},
                 {'text': data.seeding, 'class': ''},
-                {'text': self.__format_filesize(data.seeding_size), 'class': ''}
+                {'text': ('未获取' if data.seeding and not data.seeding_size else self.__format_filesize(data.seeding_size)), 'class': ''}
             ]
             
             # 构建单行配置
@@ -1090,11 +1106,13 @@ class SiteStatistic(_PluginBase):
             }
         ]
 
-        return page
+        return notice + page
 
     def stop_service(self):
-        """本插件没有需要停止的常驻服务。"""
-        pass
+        """停用或重新加载时还原解析器。"""
+        if self._restore_summary:
+            self._restore_summary()
+            self._restore_summary = None
 
     @staticmethod
     def refresh_by_domain(domain: str, apikey: str) -> schemas.Response:

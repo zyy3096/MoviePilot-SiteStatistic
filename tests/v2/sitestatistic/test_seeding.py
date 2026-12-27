@@ -1,0 +1,104 @@
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+
+import pytest
+
+from app.plugins.sitestatistic.seeding import SUMMARY_HOSTS, install, missing_report, read_list, read_summary
+
+
+class Parser:
+    """模拟 MP 按个人页、做种列表、分页结束的顺序调用。"""
+    seeding = seeding_size = 0
+    seeding_info = ()
+    _site_domain = "pterclub.net"
+    response = ""
+
+    def _parse_user_detail_info(self, html_text):
+        return True
+
+    def _parse_user_torrent_seeding_info(self, html_text, multi_page=False):
+        return None
+
+    def _parse_seeding_pages(self):
+        self._parse_user_torrent_seeding_info(self.response)
+
+
+@pytest.fixture
+def parser():
+    undo = install(Parser, Mock())
+    try:
+        yield Parser()
+    finally:
+        undo()
+
+
+def profile(n=123):
+    return f'<img title="当前做种"> {n} <img><table><tr><td>做种大小</td><td>2.125 TB</td></tr></table>'
+
+
+def test_cat(parser):
+    assert parser._parse_user_detail_info(profile("1,234"))
+    parser._parse_seeding_pages()
+    assert (parser.seeding, parser.seeding_size) == (1234, 2176 * 1024**3)
+
+
+@pytest.mark.parametrize("domain", sorted(SUMMARY_HOSTS))
+def test_summary(parser, domain):
+    parser._site_domain = domain
+    parser._parse_user_detail_info(profile())
+    parser.response = "<div>123 条记录 | 总大小：<b>512.5 GB</b> 查看列表</div>"
+    parser._parse_seeding_pages()
+    assert (parser.seeding, parser.seeding_size) == (123, 1025 * 1024**3 // 2)
+
+
+@pytest.mark.parametrize("host", ["notpterclub.net", "pterclub.net.evil", ""])
+def test_unrelated(parser, host):
+    parser._site_domain = host
+    parser._parse_user_detail_info(profile())
+    parser._parse_seeding_pages()
+    assert not parser.seeding and not parser.seeding_size
+
+
+def test_preserve(parser):
+    parser.seeding_size = 456
+    parser.seeding = 3
+    parser._parse_user_detail_info(profile())
+    parser._parse_seeding_pages()
+    assert (parser.seeding, parser.seeding_size) == (3, 456)
+
+
+def test_mismatch(parser):
+    parser._site_domain = "ubits.club"
+    parser._parse_user_detail_info(profile())
+    parser.response = "125 条记录 | 总大小：12 TB"
+    parser._parse_seeding_pages()
+    assert not parser.seeding_size
+
+
+def test_haidan():
+    html = '2条记录<table><tr><td>标题</td><td><img alt="size"></td></tr>' \
+           '<tr><td>A</td><td>1 GB</td></tr><tr><td>B</td><td>512MB</td></tr></table>'
+    assert read_list(html, "www.haidan.cc") == (2, 1536 * 1024**2)
+    assert read_list(html.replace("2条", "3条"), "www.haidan.cc") == (None, None)
+
+
+def test_invalid():
+    assert read_summary(profile().replace("做种大小", "保种上传")) == (123, None)
+    assert read_list('<input type="password">5 条记录 | 总大小：8 TB', 'ubits.club') == (None, None)
+    assert read_summary("") == (None, None)
+
+
+def test_restore():
+    original = Parser._parse_user_detail_info
+    undo = install(Parser, Mock())
+    assert install(Parser, Mock()) is None
+    undo()
+    undo()
+    assert Parser._parse_user_detail_info is original
+
+
+def test_missing():
+    sites = [NS(domain="example.org", name="杜比")]
+    assert "索引器" in missing_report(sites, [], lambda _: None)
+    assert "凭据" in missing_report(sites, [], lambda _: {"schema": "HDDolby"})
+    assert not missing_report(sites, sites, lambda _: None)
