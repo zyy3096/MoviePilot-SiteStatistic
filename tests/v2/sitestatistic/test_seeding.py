@@ -119,3 +119,12 @@ def test_cat_profile_identity_and_snapshot(monkeypatch):
     assert current.upload == 3456 and current.download == 222 and row.seeding_size == 0
     row.updated_time = "00:04:05"
     assert ps.supplement(row) is row
+
+
+def test_supplement_preserves_increment_chart_contract():
+    from app.plugins.sitestatistic.profile_summary import SupplementedRow
+    original = dict(seeding=0, seeding_size=0, upload=1000, download=240, name='test')
+    row = NS(**original, to_dict=lambda: original)
+    view = SupplementedRow(row, 33, 41000)
+    assert view.to_dict() == dict(original, seeding=33, seeding_size=41000)
+    assert view.name == row.name and view.upload == 1000 and original["seeding_size"] == 0

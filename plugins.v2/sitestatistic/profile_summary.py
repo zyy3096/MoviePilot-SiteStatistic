@@ -2,7 +2,6 @@
 import re
 from datetime import datetime
 from threading import Lock, Timer
-from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from lxml import etree
@@ -42,9 +41,22 @@ def supplement(row):
     saved = _cache
     if not saved or saved[0] != key(row) or row.seeding not in (None, 0, saved[1]):
         return row
-    return SimpleNamespace(**{k: v for k, v in vars(row).items() if not k.startswith("_")
-                              and k not in ("seeding", "seeding_size")},
-                           seeding=saved[1], seeding_size=saved[2])
+    return SupplementedRow(row, saved[1], saved[2])
+
+
+class SupplementedRow:
+    """保留 MP 原始行的字段和序列化契约，不修改持久化对象。"""
+
+    def __init__(self, row, count, size):
+        self._row = row
+        self.seeding = count
+        self.seeding_size = size
+
+    def __getattr__(self, name):
+        return getattr(self._row, name)
+
+    def to_dict(self):
+        return {**self._row.to_dict(), "seeding": self.seeding, "seeding_size": self.seeding_size}
 
 
 def status():
