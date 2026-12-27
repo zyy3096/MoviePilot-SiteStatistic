@@ -29,7 +29,7 @@ def read_summary(text):
     return count, size
 
 
-SUMMARY_HOSTS = {"ubits.club", "zmpt.cc", "crabpt.vip", "azusa.wiki",
+SUMMARY_HOSTS = {"hdtime.org", "www.qingwapt.com", "cspt.top", "ubits.club", "zmpt.cc", "crabpt.vip", "azusa.wiki",
                  "carpt.net", "pt.hdclone.top", "pt.luckpt.de", "www.tangpt.top"}
 CAT = {"pterclub.net", "www.pterclub.net"}
 HOSTS = SUMMARY_HOSTS | CAT | {"www.haidan.cc", "hdarea.club"}

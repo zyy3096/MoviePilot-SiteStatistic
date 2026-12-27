@@ -9,10 +9,20 @@ from urllib.parse import urlsplit
 
 from lxml import etree
 
-from .seeding import CAT, read_summary
+from .seeding import CAT, read_summary, read_list
 
 HH = {"hhanclub.net", "www.hhanclub.net"}
 SITES = {"pterclub.net": (CAT, "猫站"), "hhanclub.net": (HH, "憨憨")}
+LISTS = {
+    "zmpt.cc": ("zmpt.cc", "织梦"), "hdtime.org": ("hdtime.org", "高清时间"),
+    "qingwapt.com": ("www.qingwapt.com", "青蛙"), "cspt.top": ("cspt.top", "财神"),
+    "azusa.wiki": ("azusa.wiki", "梓喵"), "haidan.cc": ("www.haidan.cc", "海胆之家"),
+    "luckpt.de": ("pt.luckpt.de", "LuckPT"), "tangpt.top": ("www.tangpt.top", "躺平"),
+    "hdclone.top": ("pt.hdclone.top", "HDClone"), "ubits.club": ("ubits.club", "UBits"),
+    "crabpt.vip": ("crabpt.vip", "蟹黄堡"), "carpt.net": ("carpt.net", "CARPT"),
+}
+SITES.update({k: ({k, host}, label) for k, (host, label) in LISTS.items()})
+_hosts = {host for group, _ in SITES.values() for host in group}
 _guards = {name: Lock() for name in SITES}
 _cache = {}
 _status = {}
@@ -52,7 +62,7 @@ def profile_values(html, username, hhan=False):
 def supplement(row):
     """不改动 ORM 对象，只为同一条新鲜快照补充两个字段。"""
     domain = getattr(row, "domain", "")
-    if domain not in HH and (domain not in CAT or row.seeding_size):
+    if domain not in _hosts or (domain in CAT and row.seeding_size):
         return row
     saved = _cache.get(domain)
     if not saved or saved[0] != key(row) or (domain in CAT and row.seeding not in (None, 0, saved[1])):
@@ -76,7 +86,11 @@ class SupplementedRow:
 
 
 def status():
-    return "；".join(SITES[k][1] + "统计：" + _status[k] for k in SITES if _status.get(k))
+    main = [SITES[k][1] + "统计：" + _status[k] for k in SITES if k not in LISTS and _status.get(k)]
+    verified = [SITES[k][1] for k in LISTS if _status.get(k, "").startswith("站点补读成功")]
+    if verified:
+        main.append("列表合计已核对：" + "、".join(verified))
+    return "；".join(main)
 
 
 def hhan_total(body, uid, username):
@@ -112,6 +126,9 @@ def collect(log, name):
         if row.updated_day != datetime.now().strftime("%Y-%m-%d"):
             _status[name] = "等待今天的站点快照"
             return
+        if name in LISTS and row.seeding_size and row.seeding and int(row.seeding) % 100:
+            _status[name] = ""
+            return
         site = SitesHelper().get_indexer(row.domain)
         if not site or not site.get("is_active", True) or not site.get("cookie"):
             _status[name] = "未找到启用的站点登录配置"
@@ -140,14 +157,19 @@ def collect(log, name):
                 return
             path = (f"getusertorrentlistajax.php?type=size&userid={uid}" if row.domain in HH
                     else f"userdetails.php?id={uid}")
-            for attempt in range(3):
+            if name in LISTS:
+                path = f"getusertorrentlistajax.php?userid={uid}&type=seeding"
+            for attempt in range(2 if name in LISTS else 3):
                 if attempt:
                     _status[name] = f"响应为空，正在重试 {attempt}/2"
                     time.sleep(4 * attempt)
                 html = reader._get_page_content(url=f"https://{url.netloc}/{path}")
                 if html:
                     break
-            if row.domain in HH:
+            if name in LISTS:
+                count, size = read_list(html, LISTS[name][0])
+                error = "" if count and size and count >= (row.seeding or 0) else "没有可核实的完整列表合计"
+            elif row.domain in HH:
                 count, size, error = hhan_total(html, uid, row.username)
             else:
                 count, size, error = profile_values(html, row.username)
@@ -169,14 +191,17 @@ def collect(log, name):
 def schedule(log, site_id=None):
     """每站单独调度，避免一个站点超时阻塞另一个站点。"""
     from app.helper.sites import SitesHelper
-    for name in SITES:
-        if site_id is not None:
-            site = SitesHelper().get_indexer(name)
-            if not site or str(site.get("id")) != str(site_id):
-                continue
+    targets = list(SITES)
+    if site_id is not None:
+        matches = [site for site in SitesHelper().get_indexers() if str(site.get("id")) == str(site_id)]
+        if not matches:
+            return
+        hostname = urlsplit(matches[0].get("url") or "").hostname
+        targets = [name for name in SITES if hostname in SITES[name][0]]
+    for i, name in enumerate(targets):
         if name in _timers:
             _timers[name].cancel()
-        timer = Timer(5, collect, args=(log, name))
+        timer = Timer(5 + i * 4, collect, args=(log, name))
         timer.daemon = True
         _timers[name] = timer
         timer.start()
