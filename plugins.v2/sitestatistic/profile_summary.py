@@ -14,6 +14,7 @@ from .seeding import CAT, read_summary, read_list
 HH = {"hhanclub.net", "www.hhanclub.net"}
 SITES = {"pterclub.net": (CAT, "猫站"), "hhanclub.net": (HH, "憨憨")}
 LISTS = {
+    "hdarea.club": ("hdarea.club", "高清视界"),
     "zmpt.cc": ("zmpt.cc", "织梦"), "hdtime.org": ("hdtime.org", "高清时间"),
     "qingwapt.com": ("www.qingwapt.com", "青蛙"), "cspt.top": ("cspt.top", "财神"),
     "azusa.wiki": ("azusa.wiki", "梓喵"), "haidan.cc": ("www.haidan.cc", "海胆之家"),
@@ -109,6 +110,48 @@ def hhan_total(body, uid, username):
     return int(count), int(Decimal(size[1])*1024**" KMGTPE".index(size[2].upper())), ""
 
 
+def hdarea_total(fetch):
+    """检查页码、分页大小与明细唯一性；不完整的分页不能显示为总计。"""
+    seen = set()
+    total = Decimal(0)
+    count = None
+    for page in range(20):
+        body = fetch(page)
+        root = etree.HTML(body) if body else None
+        if root is None:
+            return None, None, "未取到完整分页"
+        meta = root.xpath('//*[@id="ajax_data_meta"]')
+        tables = root.xpath('//table[contains(@class,"utl-detail-table")]')
+        if len(meta) != 1 or len(tables) != 1:
+            return None, None, "缺少分页元数据"
+        info = meta[0]
+        if page == 0:
+            count = int(info.get("data-count", "0"))
+        if not 0 < count <= 2000 or info.get("data-count") != str(count) or \
+                info.get("data-current") != str(page) or info.get("data-perpage") != "100":
+            return None, None, "页码或总数发生变化"
+        headers = tables[0].xpath('./thead/tr[1]/*')
+        cols = [i for i, h in enumerate(headers) if "大小" in "".join(h.itertext())]
+        rows = tables[0].xpath('./tbody/tr')
+        if len(cols) != 1 or len(rows) != min(100, count - len(seen)):
+            return None, None, "大小列或行数异常"
+        for tr in rows:
+            links = tr.xpath('.//a[contains(@href,"details.php?id=")]/@href')
+            item = re.search(r"details\.php\?id=(\d+)", links[0]) if links else None
+            cells = tr.xpath('./td')
+            if not item or item[1] in seen or len(cells) <= cols[0]:
+                return None, None, "重复或缺失记录"
+            seen.add(item[1])
+            size = re.fullmatch(r"([\d.]+)\s*([KMGTPE])I?B",
+                                "".join(cells[cols[0]].itertext()).strip(), re.I)
+            if not size:
+                return None, None, "大小单位无法识别"
+            total += Decimal(size[1])*1024**" KMGTPE".index(size[2].upper())
+        if len(seen) == count:
+            return count, int(total), ""
+    return None, None, "超出分页范围"
+
+
 def collect(log, name):
     """复用 MP 的站点请求器，仅请求已配置站点的同源个人页。"""
     hosts, label = SITES[name]
@@ -158,21 +201,29 @@ def collect(log, name):
             path = (f"getusertorrentlistajax.php?type=size&userid={uid}" if row.domain in HH
                     else f"userdetails.php?id={uid}")
             if name in LISTS:
-                path = f"getusertorrentlistajax.php?userid={uid}&type=seeding"
-            for attempt in range(2 if name in LISTS else 3):
-                if attempt:
-                    _status[name] = f"响应为空，正在重试 {attempt}/2"
-                    time.sleep(4 * attempt)
-                html = reader._get_page_content(url=f"https://{url.netloc}/{path}")
-                if html:
-                    break
-            if name in LISTS:
-                count, size = read_list(html, LISTS[name][0])
+                endpoint = "getusertorrentlist_ajax.php" if name == "azusa.wiki" else "getusertorrentlistajax.php"
+                path = f"{endpoint}?userid={uid}&type=seeding"
+
+            def fetch(page=None):
+                suffix = "" if page is None else f"&page={page}&perpage=100&cat=0&fstate=all&q="
+                for attempt in range(2 if name in LISTS else 3):
+                    if attempt:
+                        _status[name] = f"响应为空，正在重试 {attempt}"
+                        time.sleep(4 * attempt)
+                    html = reader._get_page_content(url=f"https://{url.netloc}/{path}{suffix}")
+                    if html:
+                        return html
+                return ""
+
+            if name == "hdarea.club":
+                count, size, error = hdarea_total(fetch)
+            elif name in LISTS:
+                count, size = read_list(fetch(), LISTS[name][0])
                 error = "" if count and size and count >= (row.seeding or 0) else "没有可核实的完整列表合计"
             elif row.domain in HH:
-                count, size, error = hhan_total(html, uid, row.username)
+                count, size, error = hhan_total(fetch(), uid, row.username)
             else:
-                count, size, error = profile_values(html, row.username)
+                count, size, error = profile_values(fetch(), row.username)
             if error:
                 _status[name] = error
                 return

@@ -154,3 +154,22 @@ def test_hhan_account_totals():
     for bad in [dict(uid=13), dict(username="other"), dict(data=[], total_count=50), dict(total_size="")]:
         assert hhan_total(json.dumps(dict(body, **bad)), "12", "test")[0] is None
     assert hhan_total("<html>login</html>", "12", "test")[0] is None
+
+
+def test_hdarea_pages():
+    from app.plugins.sitestatistic.profile_summary import hdarea_total
+    def page(i):
+        rows = ''.join(f'<tr><td><a href="details.php?id={x}">a</a></td><td>1 GB</td></tr>'
+                       for x in range(i * 100, min((i+1) * 100, 101)))
+        return '<table class="torrents utl-detail-table"><thead><tr><td>标题</td><td>大小</td></tr></thead>' \
+               f'<tbody>{rows}</tbody></table><div id="ajax_data_meta" data-count="101" ' \
+               f'data-current="{i}" data-perpage="100"></div>'
+    assert hdarea_total(page) == (101, 101 * 1024**3, "")
+    assert not hdarea_total(lambda i: page(0))[0]
+    assert not hdarea_total(lambda i: page(i).replace("id=100", "id=0"))[0]
+    assert not hdarea_total(lambda i: page(i) if i == 0 else "")[0]
+
+
+def test_azusa_count():
+    assert read_list("<br/><b>425</b> 条记录 | 总大小：572.56 GB 查看列表", "azusa.wiki") == (
+        425, 57256 * 1024**3 // 100)
