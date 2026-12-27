@@ -284,3 +284,23 @@ def test_colapt_errors_no_secrets(monkeypatch):
         assert session.get.call_args.kwargs["allow_redirects"] is False
         assert session.get.call_args.args[0] == "https://www.colapt.com/api/v1/me/stats"
         assert set(session.get.call_args.kwargs["headers"]) == {"X-API-Key", "Accept"}
+
+
+def test_cola_one_switch(monkeypatch):
+    from unittest.mock import MagicMock
+    from app.plugins.sitestatistic import SiteStatistic, colapt, profile_summary
+    p = SiteStatistic()
+    values = {}
+    p.get_data = values.get
+    p.save_data = values.__setitem__
+    monkeypatch.setattr(colapt, "schedule", MagicMock())
+    monkeypatch.setattr(profile_summary, "schedule", MagicMock())
+    register = MagicMock()
+    monkeypatch.setattr(colapt, "register", register)
+    p.init_plugin({"enabled": True, "cola_stats": True, "cola_add": False})
+    p.init_plugin({"enabled": True, "cola_stats": True})
+    assert register.call_count == 1
+    assert "cola_add" not in str(p.get_form())
+    p.init_plugin({"enabled": True, "cola_stats": False})
+    p.init_plugin({"enabled": True, "cola_stats": True})
+    assert register.call_count == 2

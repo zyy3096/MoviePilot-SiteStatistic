@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.13.0"
+    plugin_version = "1.13.1"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -79,14 +79,15 @@ class SiteStatistic(_PluginBase):
         self._cola = bool(self._enabled and (config or {}).get("cola_stats") is True)
         if self._cola:
             from . import colapt
-            if config.get("cola_add"):
-                try:
+            try:
+                if not self.get_data("cola_initialized"):
                     colapt.register()
-                except Exception as exc:
-                    logger.warning("可乐站点登记失败 " + type(exc).__name__)
-                config["cola_add"] = False
-                self.update_config(config=config)
+                    self.save_data("cola_initialized", True)
+            except Exception as exc:
+                logger.warning("可乐站点登记失败 " + type(exc).__name__)
             colapt.schedule(self, logger)
+        elif config and config.get("cola_stats") is False and self.get_data("cola_initialized"):
+            self.save_data("cola_initialized", False)
         if self._enabled:
             from .profile_summary import schedule
             from .uhd_schema import repair_empty_info
@@ -200,15 +201,7 @@ class SiteStatistic(_PluginBase):
                                 'content': [{
                                     'component': 'VSwitch',
                                     'props': {'model': 'cola_stats', 'label': '可乐PT 账号统计',
-                                              'hint': '从站点管理读取 API Key，随全站刷新写入当日统计。', 'persistent-hint': True}
-                                }]
-                            },
-                            {
-                                'component': 'VCol', 'props': {'cols': 12, 'md': 6},
-                                'content': [{
-                                    'component': 'VSwitch',
-                                    'props': {'model': 'cola_add', 'label': '登记可乐PT站点一次',
-                                              'hint': '需开启可乐统计。保存后到站点管理编辑可乐PT，填入只读 API Key。',
+                                              'hint': '首次开启自动添加站点。请在站点管理填写可乐 API Key，已有配置会保留。',
                                               'persistent-hint': True}
                                 }]
                             }
@@ -267,7 +260,6 @@ class SiteStatistic(_PluginBase):
             "enabled": False,
             "writeback": False,
             "cola_stats": False,
-            "cola_add": False,
             "onlyonce": False,
             "dashboard_type": 'today'
         }
