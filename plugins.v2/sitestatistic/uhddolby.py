@@ -78,6 +78,7 @@ def refresh(plugin):
     from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
     if not plugin or not plugin._enabled or not plugin._writeback:
         return ""
+    from app.schemas import SiteUserData
     op = SiteOper()
     sites = [s for s in op.list_active() if s.url.rstrip("/") + "/" == URL]
     if len(sites) != 1:
@@ -107,9 +108,12 @@ def refresh(plugin):
             s.id == site.id and s.url == site.url and s.cookie == site.cookie for s in SiteOper().list_active()
         ):
             return "配置已变化，跳过写入"
-        op.update_userdata(domain=site.domain, name=site.name, payload=data.copy())
+        # ORM 默认空字典不符合 /userdata/latest 的列表类型。先按宿主接口校验。
+        data["seeding_info"] = []
+        payload = SiteUserData(**data).model_dump(exclude_unset=True)
+        op.update_userdata(domain=site.domain, name=site.name, payload=payload)
         rows = SiteOper().get_userdata_by_domain(site.domain, day)
-        if len(rows) != 1 or any(getattr(rows[0], k) != data[k] for k in ("userid", "upload", "download", "seeding", "seeding_size")):
+        if len(rows) != 1 or not isinstance(rows[0].seeding_info, list) or any(getattr(rows[0], k) != data[k] for k in ("userid", "upload", "download", "seeding", "seeding_size")):
             return "当日快照复核失败"
         return (f"已复核上传 {data['upload']/2**40:.3f} TB、下载 {data['download']/2**40:.3f} TB，"
                 f"{data['seeding']} 个，{data['seeding_size']/2**40:.3f} TB")

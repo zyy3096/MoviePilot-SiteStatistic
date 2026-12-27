@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.12.0"
+    plugin_version = "1.12.1"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -77,6 +77,12 @@ class SiteStatistic(_PluginBase):
         self._writeback = bool(self._enabled and (config or {}).get("writeback") is True)
         if self._enabled:
             from .profile_summary import schedule
+            from .uhd_schema import repair_empty_info
+            if self._writeback:
+                try:
+                    repair_empty_info()
+                except Exception as exc:
+                    logger.warning("杜比历史字段校验失败 " + type(exc).__name__)
             schedule(logger, plugin=self)
             try:
                 from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
