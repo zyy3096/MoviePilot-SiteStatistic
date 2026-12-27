@@ -102,3 +102,20 @@ def test_missing():
     assert "索引器" in missing_report(sites, [], lambda _: None)
     assert "凭据" in missing_report(sites, [], lambda _: {"schema": "HDDolby"})
     assert not missing_report(sites, sites, lambda _: None)
+
+
+def test_cat_profile_identity_and_snapshot(monkeypatch):
+    from app.plugins.sitestatistic import profile_summary as ps
+    html = "<title>用户详情 - example PTerClub</title>" + profile(111)
+    assert ps.profile_values(html, 'other')[0] is None
+    assert ps.profile_values('', 'example')[1] is None
+    count, size, error = ps.profile_values(html, 'example')
+    assert count == 111 and size == 2176 * 1024**3 and not error
+    row = NS(domain="pterclub.net", username="example", userid="10", updated_day="2026-12-28",
+             updated_time="00:01:02", seeding=0, seeding_size=0, upload=3456, download=222)
+    monkeypatch.setattr(ps, "_cache", (ps.key(row), count, size))
+    current = ps.supplement(row)
+    assert current.seeding == 111 and current.seeding_size == size
+    assert current.upload == 3456 and current.download == 222 and row.seeding_size == 0
+    row.updated_time = "00:04:05"
+    assert ps.supplement(row) is row

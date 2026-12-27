@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.9.8"
+    plugin_version = "1.9.9"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -74,6 +74,8 @@ class SiteStatistic(_PluginBase):
             self._notify_type = config.get("notify_type") or ""
 
         if self._enabled:
+            from .profile_summary import schedule
+            schedule(logger)
             try:
                 from app.modules.indexer.parser.nexus_php import NexusPhpSiteUserInfo
                 from .seeding import install
@@ -230,6 +232,9 @@ class SiteStatistic(_PluginBase):
         后续刷新只要产生新的统计内容，就应继续发送今日增量或累计数据。
         """
         # 插件重载窗口期事件可能携带空 event 或未启用通知，此时直接返回避免误报
+        if self._enabled and event and event.event_data and event.event_data.get("site_id") not in (None, "*"):
+            from .profile_summary import schedule
+            schedule(logger, event.event_data["site_id"])
         if not self._notify_type or not event:
             return
         if event.event_data.get('site_id') != "*":
@@ -384,7 +389,8 @@ class SiteStatistic(_PluginBase):
 
         # 过滤未启用或不存在的站点
         site_domains = {site.domain for site in site_oper.list_active()}
-        latest_data = [data for data in latest_data if data and data.domain in site_domains]
+        from .profile_summary import supplement
+        latest_data = [supplement(data) for data in latest_data if data and data.domain in site_domains]
         if not latest_data:
             return "", [], []
 
@@ -1000,6 +1006,9 @@ class SiteStatistic(_PluginBase):
             logger.warning(f"索引器诊断不可用 ({type(exc).__name__})")
             missing = ""
         notice = [{"component": "div", "text": "未计入汇总：" + missing}] if missing else []
+        from .profile_summary import status
+        if self._enabled and status():
+            notice.append({"component": "div", "text": "猫站统计：" + status()})
         if not stattistic_data:
             return notice + [
                 {
@@ -1110,6 +1119,8 @@ class SiteStatistic(_PluginBase):
 
     def stop_service(self):
         """停用或重新加载时还原解析器。"""
+        from .profile_summary import cancel
+        cancel()
         if self._restore_summary:
             self._restore_summary()
             self._restore_summary = None
