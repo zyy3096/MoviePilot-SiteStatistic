@@ -209,7 +209,7 @@ class FengchaoSignin(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/madrays/MoviePilot-Plugins/main/icons/fengchao.png"
     # 插件版本
-    plugin_version = "3.1.12"
+    plugin_version = "3.1.13"
     # 插件作者
     plugin_author = "madrays"
     # 作者主页
@@ -2517,8 +2517,10 @@ class FengchaoSignin(_PluginBase):
         from app.helper.sites import SitesHelper
         sites = {str(s["name"]): s for s in SitesHelper().get_indexers() if s.get("name")}
         for s in SiteOper().list_active():
-            if (s.domain in {"uhddolby.com", "www.uhddolby.com"}
-                    and s.url.rstrip("/") == "https://www.uhddolby.com"):
+            if ((s.domain in {"uhddolby.com", "www.uhddolby.com"}
+                 and s.url.rstrip("/") == "https://www.uhddolby.com") or
+                    (s.domain in {"colapt.com", "www.colapt.com"}
+                     and s.url.rstrip("/") == "https://www.colapt.com")):
                 sites.setdefault(s.name, {"name": s.name, "url": s.url, "id": s.id, "local_domain": s.domain})
         return sites
 
@@ -2540,7 +2542,7 @@ class FengchaoSignin(_PluginBase):
             if name not in managed or name in seen or data.get("error"):
                 raise _MoviePilotStatsNotReady("站点统计与托管站点不匹配或含错误记录")
             if managed[name].get("local_domain") and managed[name]["local_domain"] != data.get("domain"):
-                raise _MoviePilotStatsNotReady("杜比域名不匹配")
+                raise _MoviePilotStatsNotReady("本地统计站点域名不匹配")
             seen.add(name)
             sites.append({key: data.get(key) for key in fields})
         return {"sites": sites}

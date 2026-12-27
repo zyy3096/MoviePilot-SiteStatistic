@@ -36,7 +36,7 @@ class SiteStatistic(_PluginBase):
     # 插件图标
     plugin_icon = "statistic.png"
     # 插件版本
-    plugin_version = "1.12.1"
+    plugin_version = "1.13.0"
     # 插件作者
     plugin_author = "lightolly,jxxghp"
     # 作者主页
@@ -51,6 +51,7 @@ class SiteStatistic(_PluginBase):
     # 配置属性
     _restore_summary = None
     _writeback = False
+    _cola = False
     _enabled: bool = False
     _onlyonce: bool = False
     _dashboard_type: str = "today"
@@ -75,6 +76,17 @@ class SiteStatistic(_PluginBase):
             self._notify_type = config.get("notify_type") or ""
 
         self._writeback = bool(self._enabled and (config or {}).get("writeback") is True)
+        self._cola = bool(self._enabled and (config or {}).get("cola_stats") is True)
+        if self._cola:
+            from . import colapt
+            if config.get("cola_add"):
+                try:
+                    colapt.register()
+                except Exception as exc:
+                    logger.warning("可乐站点登记失败 " + type(exc).__name__)
+                config["cola_add"] = False
+                self.update_config(config=config)
+            colapt.schedule(self, logger)
         if self._enabled:
             from .profile_summary import schedule
             from .uhd_schema import repair_empty_info
@@ -182,6 +194,23 @@ class SiteStatistic(_PluginBase):
                                     'component': 'VSwitch',
                                     'props': {'model': 'writeback', 'label': '写回当日做种合计及无索引器的杜比账号统计'}
                                 }]
+                            },
+                            {
+                                'component': 'VCol', 'props': {'cols': 12, 'md': 6},
+                                'content': [{
+                                    'component': 'VSwitch',
+                                    'props': {'model': 'cola_stats', 'label': '可乐PT 账号统计',
+                                              'hint': '从站点管理读取 API Key，随全站刷新写入当日统计。', 'persistent-hint': True}
+                                }]
+                            },
+                            {
+                                'component': 'VCol', 'props': {'cols': 12, 'md': 6},
+                                'content': [{
+                                    'component': 'VSwitch',
+                                    'props': {'model': 'cola_add', 'label': '登记可乐PT站点一次',
+                                              'hint': '需开启可乐统计。保存后到站点管理编辑可乐PT，填入只读 API Key。',
+                                              'persistent-hint': True}
+                                }]
                             }
                         ]
                     },
@@ -237,9 +266,17 @@ class SiteStatistic(_PluginBase):
         ], {
             "enabled": False,
             "writeback": False,
+            "cola_stats": False,
+            "cola_add": False,
             "onlyonce": False,
             "dashboard_type": 'today'
         }
+
+    @eventmanager.register(EventType.SiteUpdated)
+    def on_cola_updated(self, event: Event = None):
+        if self._cola and event and (event.event_data or {}).get("domain") in {"colapt.com", "www.colapt.com"}:
+            from . import colapt
+            colapt.schedule(self, logger)
 
     @eventmanager.register(EventType.SiteRefreshed)
     def send_msg(self, event: Event = None):
@@ -252,6 +289,9 @@ class SiteStatistic(_PluginBase):
         if self._enabled and event and event.event_data and event.event_data.get("site_id") is not None:
             from .profile_summary import schedule
             schedule(logger, event.event_data["site_id"], plugin=self)
+            if self._cola and event.event_data["site_id"] == "*":
+                from . import colapt
+                colapt.schedule(self, logger)
         if not self._notify_type or not event:
             return
         if event.event_data.get('site_id') != "*":
@@ -1023,6 +1063,9 @@ class SiteStatistic(_PluginBase):
             logger.warning(f"索引器诊断不可用 ({type(exc).__name__})")
             missing = ""
         notice = [{"component": "div", "text": "未计入汇总：" + missing}] if missing else []
+        if self._cola:
+            from . import colapt
+            notice.append({"component": "div", "text": "可乐PT统计：" + (colapt.status or "等待读取")})
         from .profile_summary import status
         if self._enabled and status():
             notice.append({"component": "div", "text": status()})
@@ -1143,6 +1186,10 @@ class SiteStatistic(_PluginBase):
     def stop_service(self):
         """停用或重新加载时还原解析器。"""
         self._writeback = False
+        if self._cola:
+            self._cola = False
+            from . import colapt
+            colapt.cancel()
         from .profile_summary import cancel
         cancel()
         if self._restore_summary:

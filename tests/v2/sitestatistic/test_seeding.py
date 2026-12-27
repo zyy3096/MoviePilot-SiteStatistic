@@ -239,3 +239,48 @@ def test_uhd_reject_login_and_incomplete_data():
                      (totals, 'Total: 2 TB'), (totals, '1条记录 Total: 0 TB')]:
         with pytest.raises(ValueError):
             fn(text)
+
+
+def test_colapt_billed_traffic():
+    from app.plugins.sitestatistic.colapt import parse
+    data = dict(user={"id": 7, "username": "demo"}, joined_at="2026-01-01T00:00:00Z",
+                seeding=7, seeding_bytes="8096", billed_uploaded_bytes="9023", raw_uploaded_bytes="1",
+                billed_downloaded_bytes="100", ratio="90.23", leeching=0, points_balance="9.1000", unread_messages=0)
+    r = parse(data, None)
+    assert (r["upload"], r["download"], r["seeding"], r["seeding_size"]) == (9023, 100, 7, 8096)
+    assert r["seeding_info"] == [] and r["userid"] == "7" and r["bonus"] == 9.1
+    data.update(ratio=None, billed_downloaded_bytes="0", seeding=0, seeding_bytes="0")
+    assert parse(data, None)["seeding_size"] == 0
+
+
+def test_colapt_pagination():
+    import pytest
+    from app.plugins.sitestatistic.colapt import InvalidStats, live_totals
+    pages = [dict(page=i, total=2, total_pages=2, items=[dict(id=i, size_bytes=str(i*100))]) for i in (1, 2)]
+    def fetch(path):
+        return pages[0 if "page=1&" in path else 1]
+    assert live_totals(fetch) == (2, 300)
+    pages[1]["items"][0]["id"] = 1
+    with pytest.raises(InvalidStats):
+        live_totals(fetch)
+    pages[1]["items"].clear()
+    with pytest.raises(InvalidStats):
+        live_totals(fetch)
+
+
+def test_colapt_errors_no_secrets(monkeypatch):
+    import sys
+    from unittest.mock import MagicMock
+    import pytest
+    from app.plugins.sitestatistic.colapt import InvalidStats, read
+    req = MagicMock()
+    monkeypatch.setitem(sys.modules, "requests", req)
+    session = req.Session.return_value.__enter__.return_value
+    for code in (301, 401, 403, 429, 503):
+        session.get.return_value.status_code = code
+        with pytest.raises(InvalidStats) as err:
+            read("fake-secret")
+        assert "fake-secret" not in str(err.value)
+        assert session.get.call_args.kwargs["allow_redirects"] is False
+        assert session.get.call_args.args[0] == "https://www.colapt.com/api/v1/me/stats"
+        assert set(session.get.call_args.kwargs["headers"]) == {"X-API-Key", "Accept"}
